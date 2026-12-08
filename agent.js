@@ -84,14 +84,16 @@ function toolAssessParameter(key, value) {
 }
 
 /* ---------- Tool 3: overall risk computation ---------- */
-function toolComputeRisk(assessments) {
+function toolComputeRisk(assessments, hasGaps = false) {
   const score = assessments.reduce((sum, a) => sum + a.riskPoints, 0);
   const worst = assessments.some(a => a.status === "UNSAFE") ? "UNSAFE"
               : assessments.some(a => a.status === "CAUTION") ? "CAUTION" : "SAFE";
-  const verdict = worst === "UNSAFE" ? "NOT SAFE to drink without treatment"
-                : worst === "CAUTION" ? "Drinkable only if no safer source is available — treat & retest"
+  const level = hasGaps && worst === "SAFE" ? "UNKNOWN" : worst;
+  const verdict = level === "UNSAFE" ? "NOT SAFE to drink without treatment"
+                : level === "CAUTION" ? "Drinkable only if no safer source is available — treat & retest"
+                : level === "UNKNOWN" ? "INSUFFICIENT DATA — do not classify as safe; test remaining parameters"
                 : "SAFE to drink";
-  return { score, verdict, level: worst };
+  return { score, verdict, level };
 }
 
 /* ---------- Tool 4: remediation planner ---------- */
@@ -118,11 +120,14 @@ function toolPlanRemediation(assessments) {
   const immediate = [], sourceFix = [];
   for (const p of problems) {
     const r = REMEDIES[p.key];
-    if (r) { immediate.push({ for: p.label, action: r.now }); sourceFix.push({ for: p.label, action: r.fix }); }
+    if (r) {
+      immediate.push({ for: p.label, action: r.now });
+      sourceFix.push({ for: p.label, action: r.fix });
+    }
   }
   const retest = problems.some(p => p.key === "coliform")
-    ? "Re-test the source after 48 hours of disinfection, then weekly for a month."
-    : "Re-test the source within 7 days and resume the monthly FTK (field test kit) schedule.";
+      ? "Re-test coliform after 48 hours, then continue monthly FTK."
+      : "Re-test the source within 7 days and resume the monthly FTK (field test kit) schedule.";
   return { immediate, sourceFix, retest };
 }
 
@@ -130,7 +135,8 @@ function toolPlanRemediation(assessments) {
 const HINDI_VERDICT = {
   SAFE:    "यह पानी पीने के लिए सुरक्षित है।",
   CAUTION: "सावधानी: बेहतर स्रोत उपलब्ध न हो तभी उपयोग करें — उपचार करके पिएँ और दोबारा जाँच कराएँ।",
-  UNSAFE:  "यह पानी बिना उपचार के पीने के लिए सुरक्षित नहीं है।"
+  UNSAFE:  "यह पानी बिना उपचार के पीने के लिए सुरक्षित नहीं है।",
+  UNKNOWN: "जाँच अधूरी है — पानी को सुरक्षित घोषित न करें; शेष मानों की जाँच करें।"
 };
 function toolDraftReport(source, assessments, risk, plan, gaps) {
   const lines = [];
@@ -172,7 +178,7 @@ function runWaterSafetyAgent(input) {
   }
 
   step("compute_risk", "Aggregating per-parameter risk into an overall verdict…");
-  const risk = toolComputeRisk(assessments);
+  const risk = toolComputeRisk(assessments, gaps.length > 0);
   step("compute_risk", `Risk score ${risk.score} → ${risk.verdict}`, risk);
 
   step("plan_remediation", risk.level === "SAFE"
